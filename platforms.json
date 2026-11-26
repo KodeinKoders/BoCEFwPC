@@ -1,0 +1,5 @@
+{
+  "macosarm64": {
+    "runner": "macos-26"
+  }
+}

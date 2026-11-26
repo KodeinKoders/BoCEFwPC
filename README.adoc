@@ -1,0 +1,113 @@
+= BoCEFwPC: Kodein's build of CEF with proprietary codecs
+:toc: left
+:toclevels: 2
+:icons: font
+
+[.lead]
+Binary distributions of the https://github.com/chromiumembedded/cef[Chromium Embedded Framework] built from source with the proprietary codecs (H.264, AAC, HEVC), on GitHub's own runners.
+
+The official builds at https://cef-builds.spotifycdn.com/index.html[cef-builds.spotifycdn.com] leave the proprietary codecs out on purpose (https://github.com/chromiumembedded/cef/issues/3559[cef#3559]): a web page cannot play an MP4 video in them.
+This repository builds the same "minimal" distributions with them, under the official file names, so that a project that downloads the official archive only has to change its URL.
+
+The version built is in link:CEF_VERSION[`CEF_VERSION`]: CEF 150 (branch 7871, an LTS branch), the one that https://github.com/JetBrains/jcef[JetBrains' JCEF] is built against.
+The platforms are those of link:platforms.json[`platforms.json`]: macOS arm64 for now.
+
+
+== The releases
+
+Each release is tagged with the CEF version it holds (`150.0.24+g62e98ba+chromium-150.0.7871.289`), and has, for each platform:
+
+* `cef_binary_<version>_<platform>_minimal.tar.bz2`, the distribution;
+* its SHA-256, `….tar.bz2.sha256`;
+* the `args.gn` it was built with, `….args.gn`.
+
+The GN args are CEF's own, plus those of `gn_defines` in link:scripts/cef-build.sh[`scripts/cef-build.sh`] and of the platform's script:
+
+[source,properties]
+----
+is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 treat_warnings_as_errors=false
+----
+
+Official builds are optimized with ThinLTO and Chromium's PGO profiles, and so are these.
+
+
+== How it is built
+
+A Chromium build takes most of a day on a GitHub-hosted runner, and a job may run for six hours.
+So a platform's build is a chain of jobs (link:.github/workflows/build-platform.yml[`build-platform.yml`]):
+
+. The first job checks out CEF and Chromium with CEF's own `automate-git.py` (without Chromium's git history), lets CEF patch and configure Chromium (`gclient_hook.py`), and builds.
+. Five hours after it started, it stops ninja, packs the whole tree (sources, toolchains, the half-built output) into parts of 1{nbsp}GB compressed with zstd, and uploads them as an artifact.
+. The next job unpacks that tree and lets ninja carry on where it stopped, and so on.
+. The job that finishes checks that FFmpeg's H.264 and AAC decoders were compiled, makes the minimal distribution with `make_distrib.py`, and uploads it as an artifact.
+
+When the run ends, link:.github/workflows/publish.yml[`publish.yml`] publishes the distributions it made to the release of their version, and deletes the build trees.
+A macOS arm64 build should take about four jobs.
+
+The method comes from https://github.com/qinuoyun/bottreas-cef[bottreas-cef], itself adapted from https://github.com/dpfaffenbauer/OpenArch[OpenArch].
+
+
+== Running a build
+
+In the *Actions* tab, run *Build CEF*:
+
+`platforms`:: The platforms to build, comma-separated, as in `platforms.json` (`macosarm64`).
+`cef_version`:: Another version than `CEF_VERSION`, as in the official archive names.
+`gn_defines`:: GN args added to the others, which they override.
+`pgo`:: When off, the build does without Chromium's PGO profiles.
+`variables`:: Variables of the platforms' scripts, `NAME=value` separated by spaces: `XCODE_VERSION=26.5` builds with another Xcode than the one that `scripts/platforms/macosarm64.sh` pins.
+`resume_run`, `resume_part`:: Carry on from the build tree that a failed run left: its run id, and the number of the job that uploaded it (its artifact `cef-state-<platform>-<part>`, kept for seven days).
+
+A job that failed (a lost runner, a network error) can also be run again alone with *Re-run failed jobs*: the tree of the job before it stays until the next one has uploaded its own.
+*Publish CEF* can be run by hand with a run id, to publish that run again.
+
+
+== Moving to another version
+
+. Write the version in `CEF_VERSION`, as in the official archive names.
+The version of a commit of a CEF branch is in the index of https://cef-builds.spotifycdn.com/index.html[the official builds], or is given by `tools/cef_version.py current` in a checkout.
+. When the branch changes, check its build requirements in https://chromiumembedded.github.io/cef/branches_and_building[CEF's branches table], and change what the platforms' scripts pin: `XCODE_VERSION` in link:scripts/platforms/macosarm64.sh[`scripts/platforms/macosarm64.sh`] (the Xcode of the branch's base SDK, among those of the runner's image).
+. Run *Build CEF*.
+
+The first job fails within the hour when the checkout is not the version asked for, or when the build files do not compile FFmpeg's H.264 and AAC decoders (`CODEC_SOURCES` in `scripts/cef-build.sh`, the sources that only FFmpeg's `Chrome` branding compiles: check them in Chromium's `third_party/ffmpeg/ffmpeg_generated.gni` when the version changes).
+
+
+== Adding a platform
+
+A platform is two things, and nothing else changes:
+
+. An entry in `platforms.json`, its name (the one of the official archives: `linux64`, `windows64`, `macosx64`…) and the runner it builds on:
++
+[source,json]
+----
+{
+    "macosarm64": { "runner": "macos-26" },
+    "linux64": { "runner": "ubuntu-24.04" }
+}
+----
+. A script `scripts/platforms/<name>.sh`, which `scripts/cef-build.sh` sources.
+It sets `ARCH_FLAG`, `OUT_CONFIG`, `ARCH_ENV` and `WORK`, and may set `PY` and `BUILD_TARGETS` and redefine the hooks `platform_prepare`, `platform_after_checkout`, `platform_gn_defines`, `platform_stop_build`, `platform_restore_failed` and `platform_cpus`.
+`load_platform` in `scripts/cef-build.sh` says what each one is for.
+
+Where to start from:
+
+Linux:: `scripts/ci-build-stage.sh` of https://github.com/atlas-engineer/cef[atlas-engineer/cef]: Chromium's `build/install-build-deps.sh` after the checkout, `use_sysroot=true`, the targets `cefclient` and `chrome_sandbox`, the disk space to free on the Ubuntu runner.
+Windows:: The Windows parts of `scripts/cef-build.sh` in https://github.com/qinuoyun/bottreas-cef[bottreas-cef]: Visual Studio and the Windows SDK that Chromium asks for, the drive with the most room, `taskkill` to stop ninja, and the links that Git Bash's tar cannot make when it unpacks the tree.
+
+`scripts/cef-build.sh print-config` with `PLATFORM=<name>` prints what would be built, without building anything.
+
+
+== Licenses and patents
+
+The scripts and workflows of this repository are under the link:LICENSE[MIT license].
+
+The binaries they publish are not:
+
+* CEF and Chromium are under BSD licenses; each distribution has their `LICENSE.txt` and `CREDITS.html`.
+* Chromium's FFmpeg is under the LGPL: its source is Chromium's, at the version that the archive's name gives, built with the `args.gn` of the release.
+
+[IMPORTANT]
+====
+H.264, AAC and HEVC are covered by patents in many countries.
+Whoever distributes these binaries, or an application that contains them, is responsible for the patent licences that apply to them.
+====

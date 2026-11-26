@@ -1,0 +1,89 @@
+name: Build CEF
+run-name: CEF ${{ inputs.cef_version || 'of CEF_VERSION' }} with codecs (${{ inputs.platforms }})
+
+# Builds CEF from source with the proprietary codecs (H.264, AAC, HEVC) that the
+# official builds leave out (https://github.com/chromiumembedded/cef/issues/3559),
+# for each platform asked, and leaves the "minimal" binary distributions as
+# artifacts, which publish.yml publishes when the run ends.
+#
+# Started by hand: Actions > Build CEF > Run workflow. Each platform is a chain
+# of jobs of its own (build-platform.yml), side by side with the others. The
+# platforms are those of platforms.json, each with its script in
+# scripts/platforms.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build, comma-separated, as in platforms.json
+        default: macosarm64
+      cef_version:
+        description: CEF version, as in the official archive names; empty = the file CEF_VERSION
+        default: ""
+      gn_defines:
+        description: GN args added to, and overriding, those of scripts/cef-build.sh
+        default: ""
+      pgo:
+        description: Optimize with Chromium's PGO profiles, as the official builds do
+        type: boolean
+        default: true
+      variables:
+        description: Variables of the platforms' scripts, NAME=value separated by spaces (XCODE_VERSION=26.5)
+        default: ""
+      resume_run:
+        description: Carry on from the build tree that another run left (its run id); empty = check out
+        default: ""
+      resume_part:
+        description: The number of that tree's job, as in its artifact cef-state-<platform>-<part>
+        default: ""
+
+# The build jobs run Chromium's toolchains and hooks for hours: they only read
+# the repository, and delete this run's artifacts. Only publish.yml writes the
+# release.
+permissions:
+  contents: read
+  actions: write # deleting the build trees that the next job unpacked
+
+# One run per set of platforms: a retry of one platform does not wait for the
+# build of another.
+concurrency:
+  group: build-${{ inputs.platforms }}
+  cancel-in-progress: false
+
+jobs:
+  platforms:
+    name: Platforms
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read platforms.json
+        id: matrix
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          matrix="$(scripts/matrix.sh "$PLATFORMS")"
+          echo "$matrix" | jq .
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.platforms.outputs.matrix) }}
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+      cef_version: ${{ inputs.cef_version }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      variables: ${{ inputs.variables }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
