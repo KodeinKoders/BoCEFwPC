@@ -16,11 +16,9 @@ WORK="${CEF_WORK:-/c/cef}"
 # actions/setup-python makes python.exe, not python3.exe.
 PY=python
 
-# The Visual Studio of the image, not Google's internal toolchain package.
-# Chromium's build/vs_toolchain.py takes the newest one it supports (2026, then
-# 2022); CEF 7871 is built with VS2022 17.13.4. GYP_MSVS_VERSION is set as in
-# CEF's automated build setup, which Chromium 150 itself no longer reads.
-export DEPOT_TOOLS_WIN_TOOLCHAIN=0 GYP_MSVS_VERSION=2022
+# The Visual Studio of the image, not Google's internal toolchain package:
+# ensure_visual_studio tells Chromium which one.
+export DEPOT_TOOLS_WIN_TOOLCHAIN=0
 
 platform_prepare() {
   free_disk_windows
@@ -110,11 +108,25 @@ use_roomiest_drive() {
 # The compiler is Chromium's clang-cl, but the libraries (the C runtime, ATL) of
 # WINDOWS_CPU come from Visual Studio: installs them when the image's lacks
 # them (the arm64 ones are optional components).
+#
+# Chromium is then told to use that Visual Studio, whatever the image has:
+# CEF's runhooks.patch makes build/vs_toolchain.py take GYP_MSVS_VERSION as
+# it is, and fail when that version is not installed (2022, as CEF's build
+# setup has it, on the image that only has 2026).
 ensure_visual_studio() {
-  local installer="/c/Program Files (x86)/Microsoft Visual Studio/Installer" vs cpu="$WINDOWS_CPU" component
+  local installer="/c/Program Files (x86)/Microsoft Visual Studio/Installer" vs cpu="$WINDOWS_CPU" component major year
   vs="$("$installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')"
   [[ -n "$vs" ]] || fail "vswhere found no Visual Studio."
-  "$installer/vswhere.exe" -latest -products '*' -property displayName
+  major="$("$installer/vswhere.exe" -latest -products '*' -property installationVersion | tr -d '\r' | cut -d. -f1)"
+  case "$major" in
+    17) year=2022 ;;
+    18) year=2026 ;;
+    *) fail "Visual Studio $major at $vs: Chromium knows 2022 (17) and 2026 (18) (MSVS_VERSIONS in build/vs_toolchain.py)." ;;
+  esac
+  echo "Visual Studio $year ($("$installer/vswhere.exe" -latest -products '*' -property displayName | tr -d '\r')) at $vs"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'GYP_MSVS_VERSION=%s\nvs%s_install=%s\n' "$year" "$year" "$vs" >> "$GITHUB_ENV"
+  fi
   if has_vs_libraries "$vs" "$cpu"; then
     echo "Visual Studio's $cpu libraries: present"
     return
