@@ -1,0 +1,2 @@
+# The Windows runners check out with CRLF otherwise, which Git Bash cannot run.
+* text=auto eol=lf

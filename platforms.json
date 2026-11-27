@@ -1,5 +1,14 @@
 {
   "macosarm64": {
     "runner": "macos-26"
+  },
+  "linux64": {
+    "runner": "ubuntu-24.04"
+  },
+  "windows64": {
+    "runner": "windows-2025"
+  },
+  "windowsarm64": {
+    "runner": "windows-2025"
   }
 }
