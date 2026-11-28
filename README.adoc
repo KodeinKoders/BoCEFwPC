@@ -42,7 +42,7 @@ So a platform's build is a chain of jobs (link:.github/workflows/build-platform.
 . The next job unpacks that tree and lets ninja carry on where it stopped, and so on.
 . The job that finishes checks that FFmpeg's H.264 and AAC decoders were compiled, makes the minimal distribution with `make_distrib.py`, and uploads it as an artifact.
 
-When the run ends, link:.github/workflows/publish.yml[`publish.yml`] publishes the distributions it made to the release of their version, and deletes the build trees.
+When the run ends, link:.github/workflows/publish.yml[`publish.yml`] publishes the distributions it made to the release of their version, and deletes the build trees when the run succeeded: those of a failed or cancelled run stay seven days, to carry on from them.
 A macOS arm64 build should take about four jobs; Linux and Windows builds run on runners of four cores, and may take a few more.
 
 The method comes from https://github.com/qinuoyun/bottreas-cef[bottreas-cef], itself adapted from https://github.com/dpfaffenbauer/OpenArch[OpenArch].
@@ -57,7 +57,7 @@ In the *Actions* tab, run *Build CEF*:
 `gn_defines`:: GN args added to the others, which they override.
 `pgo`:: When off, the build does without Chromium's PGO profiles.
 `variables`:: Variables of the platforms' scripts, `NAME=value` separated by spaces: `XCODE_VERSION=26.5` builds with another Xcode than the one that `scripts/platforms/macosarm64.sh` pins.
-`resume_run`, `resume_part`:: Carry on from the build tree that a failed run left: its run id, and the number of the job that uploaded it (its artifact `cef-state-<platform>-<part>`, kept for seven days).
+`resume_run`, `resume_part`:: Carry on from the build tree that a failed or cancelled run left: its run id, and the number of the job that uploaded it (its artifact `cef-state-<platform>-<part>`, kept for seven days).
 
 A job that failed (a lost runner, a network error) can also be run again alone with *Re-run failed jobs*: the tree of the job before it stays until the next one has uploaded its own.
 *Publish CEF* can be run by hand with a run id, to publish that run again.

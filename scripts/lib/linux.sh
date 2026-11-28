@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034 # the variables are read by scripts/cef-build.sh
 # What the Linux platforms (linux64.sh, linuxarm64.sh) share: they are built on
 # GitHub's ubuntu-24.04 runners (x64). Sourced by them, once they have set
-# ARCH_FLAG, OUT_CONFIG, ARCH_ENV, BUILD_TARGETS, CEF_INSTALL_SYSROOT, and
+# ARCH_FLAG, OUT_CONFIG, ARCH_ENV, CEF_INSTALL_SYSROOT, and
 # LINUX_GN_DEFINES when they add GN args to those below.
 
 # gn_args.py ignores CEF_ENABLE_* on Linux (ARCH_ENV is set all the same,
@@ -10,6 +10,12 @@
 # CEF_INSTALL_SYSROOT; they live in the tree, so the next jobs have them.
 export CEF_INSTALL_SYSROOT
 export DEBIAN_FRONTEND=noninteractive
+
+# cefsimple, not cefclient, as CEF builds for Linux (automate-git.py): with
+# use_sysroot, CEF's BUILD.gn gives cefclient no GTK (cef_use_gtk), whose
+# headers it includes. cefsimple builds libcef.so all the same, which
+# make_distrib.py takes, with chrome-sandbox.
+BUILD_TARGETS=(cefsimple chrome_sandbox)
 
 # The disk with the most room, which platform_prepare chooses in every job and
 # hands to the next steps through GITHUB_ENV.

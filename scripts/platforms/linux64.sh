@@ -10,8 +10,5 @@ OUT_CONFIG=Release_GN_x64
 ARCH_ENV=CEF_ENABLE_AMD64
 CEF_INSTALL_SYSROOT=amd64
 
-# make_distrib.py packs chrome-sandbox, which cefclient does not build.
-BUILD_TARGETS=(cefclient chrome_sandbox)
-
 # shellcheck source-path=SCRIPTDIR source=../lib/linux.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/linux.sh"

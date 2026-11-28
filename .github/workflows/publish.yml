@@ -53,7 +53,8 @@ jobs:
         if: steps.find.outputs.count != '0'
         run: scripts/cef-build.sh publish
 
-      # A failed run keeps its trees, to carry on from them (resume_run).
+      # Only a run that succeeded: a failed or cancelled one keeps its trees, to
+      # carry on from them (resume_run) within their seven days.
       - name: Delete the run's remaining build trees
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'failure'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         run: scripts/cef-build.sh drop-artifacts cef-state-

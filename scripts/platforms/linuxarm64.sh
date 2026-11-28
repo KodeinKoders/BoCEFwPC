@@ -13,10 +13,6 @@ ARCH_ENV=CEF_ENABLE_ARM64
 # (Chromium's hooks install it on an x64 machine anyway).
 CEF_INSTALL_SYSROOT=amd64,arm64
 
-# CEF builds cefsimple for Linux arm64 (automate-git.py); it builds libcef.so
-# all the same, which make_distrib.py takes, with chrome-sandbox.
-BUILD_TARGETS=(cefsimple chrome_sandbox)
-
 # As the official Linux arm64 builds: without ThinLTO, and without PGO profiles
 # (which also spares fetch their download), whatever the workflow's pgo input
 # says.
