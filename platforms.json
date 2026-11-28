@@ -5,6 +5,9 @@
   "linux64": {
     "runner": "ubuntu-24.04"
   },
+  "linuxarm64": {
+    "runner": "ubuntu-24.04"
+  },
   "windows64": {
     "runner": "windows-2025"
   },

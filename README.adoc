@@ -10,7 +10,7 @@ The official builds at https://cef-builds.spotifycdn.com/index.html[cef-builds.s
 This repository builds the same "minimal" distributions with them, under the official file names, so that a project that downloads the official archive only has to change its URL.
 
 The version built is in link:CEF_VERSION[`CEF_VERSION`]: CEF 150 (branch 7871, an LTS branch), the one that https://github.com/JetBrains/jcef[JetBrains' JCEF] is built against.
-The platforms are those of link:platforms.json[`platforms.json`]: macOS arm64 (`macosarm64`), Linux x64 (`linux64`), Windows x64 (`windows64`) and Windows arm64 (`windowsarm64`, cross-compiled on an x64 runner as CEF's own).
+The platforms are those of link:platforms.json[`platforms.json`]: macOS arm64 (`macosarm64`), Linux x64 (`linux64`), Linux arm64 (`linuxarm64`), Windows x64 (`windows64`) and Windows arm64 (`windowsarm64`); the arm64 ones of Linux and Windows are cross-compiled on x64 runners, as CEF's own.
 
 
 == The releases
@@ -28,7 +28,7 @@ The GN args are CEF's own, plus those of `gn_defines` in link:scripts/cef-build.
 is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 treat_warnings_as_errors=false
 ----
 
-Official builds are optimized with ThinLTO and Chromium's PGO profiles, and so are these, except on Windows arm64: CEF builds it without them (`use_thin_lto=false chrome_pgo_phase=0`), and so does `windowsarm64.sh`.
+Official builds are optimized with ThinLTO and Chromium's PGO profiles, and so are these, except on Linux and Windows arm64: CEF builds them without (`use_thin_lto=false chrome_pgo_phase=0`), and so do `linuxarm64.sh` and `windowsarm64.sh`.
 The Linux builds also take the args of CEF's official Linux builds, `use_sysroot=true is_cfi=false`.
 
 
@@ -52,7 +52,7 @@ The method comes from https://github.com/qinuoyun/bottreas-cef[bottreas-cef], it
 
 In the *Actions* tab, run *Build CEF*:
 
-`platforms`:: The platforms to build, comma-separated, as in `platforms.json` (`macosarm64,linux64,windows64,windowsarm64`).
+`platforms`:: The platforms to build, comma-separated, as in `platforms.json` (`macosarm64,linux64,linuxarm64,windows64,windowsarm64`).
 `cef_version`:: Another version than `CEF_VERSION`, as in the official archive names.
 `gn_defines`:: GN args added to the others, which they override.
 `pgo`:: When off, the build does without Chromium's PGO profiles.
@@ -92,7 +92,7 @@ A platform is two things, and nothing else changes:
 It sets `ARCH_FLAG`, `OUT_CONFIG`, `ARCH_ENV` and `WORK`, and may set `PY` and `BUILD_TARGETS` and redefine the hooks `platform_prepare`, `platform_after_checkout`, `platform_gn_defines`, `platform_stop_build`, `platform_restore_failed` and `platform_cpus`.
 `load_platform` in `scripts/cef-build.sh` says what each one is for.
 
-The scripts of the platforms already there show how: `linux64.sh` frees the disk and installs Chromium's build dependencies, `scripts/lib/windows.sh`, which `windows64.sh` and `windowsarm64.sh` source, installs the Windows SDK and Visual Studio's libraries of the CPU built for, stops ninja with `taskkill` and makes the links that Git Bash's tar cannot make when it unpacks the tree.
+The scripts of the platforms already there show how: `scripts/lib/linux.sh`, which `linux64.sh` and `linuxarm64.sh` source, frees the disk, installs Chromium's build dependencies and the sysroots of the CPUs built for, `scripts/lib/windows.sh`, which `windows64.sh` and `windowsarm64.sh` source, installs the Windows SDK and Visual Studio's libraries of the CPU built for, stops ninja with `taskkill` and makes the links that Git Bash's tar cannot make when it unpacks the tree.
 
 `scripts/cef-build.sh print-config` with `PLATFORM=<name>` prints what would be built, without building anything.
 
