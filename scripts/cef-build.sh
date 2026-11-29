@@ -402,10 +402,20 @@ Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${SOURCE_RUN_ID:-$GI
     gh release create "$version" "${files[@]}" --target "$target" \
       --title "CEF $version with proprietary codecs" --notes "$notes"
   fi
-  # GitHub renames some characters of asset names; "+" must survive.
-  for file in "${files[@]}"; do
-    gh release view "$version" --json assets --jq '.assets[].name' |
-      grep -qxF "$(basename "$file")" || fail "The release has no asset named $(basename "$file")."
+  # GitHub renames some characters of asset names; "+" must survive. Right
+  # after an upload, the API may still list the release without the new assets:
+  # a missing one is looked for again a few times before failing.
+  local assets missing attempt
+  for attempt in 1 2 3 4 5; do
+    assets="$(gh release view "$version" --json assets --jq '.assets[].name')"
+    missing=""
+    for file in "${files[@]}"; do
+      grep -qxF "$(basename "$file")" <<< "$assets" || { missing="$(basename "$file")"; break; }
+    done
+    [[ -n "$missing" ]] || break
+    (( attempt < 5 )) || fail "The release has no asset named $missing."
+    echo "The release does not list $missing yet; looking again in $(( attempt * 5 ))s."
+    sleep $(( attempt * 5 ))
   done
   echo "Published $version"
 }
