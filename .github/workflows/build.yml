@@ -36,6 +36,10 @@ on:
       resume_part:
         description: The number of that tree's job, as in its artifact cef-state-<platform>-<part>
         default: ""
+      clean:
+        description: Build everything, without the objects of the previous build
+        type: boolean
+        default: false
 
 # The build jobs run Chromium's toolchains and hooks for hours: they only read
 # the repository, and delete this run's artifacts. Only publish.yml writes the
@@ -87,3 +91,4 @@ jobs:
       variables: ${{ inputs.variables }}
       resume_run: ${{ inputs.resume_run }}
       resume_part: ${{ inputs.resume_part }}
+      clean: ${{ inputs.clean }}

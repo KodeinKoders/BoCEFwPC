@@ -11,6 +11,10 @@ name: Build CEF for one platform
 # uploads it as the artifact cef-distrib-<platform>; the jobs after it are
 # skipped. The work itself is in scripts/cef-build.sh.
 #
+# The job that finishes also saves its objects (cef-objects-<platform>-<branch>,
+# kept for 90 days), and the first job of the next build of the platform starts
+# from them: ninja only rebuilds what changed between the two versions.
+#
 # A job that fails (a lost runner, a network error) can be run again alone with
 # "Re-run failed jobs": the tree of the job before it stays until the next one
 # has uploaded its own.
@@ -31,6 +35,8 @@ on:
       # job left (the trees are kept for seven days).
       resume_run: { type: string, default: "" }
       resume_part: { type: string, default: "" }
+      # Builds everything, without the objects of the previous build.
+      clean: { type: boolean, default: false }
 
 defaults:
   run:
@@ -97,6 +103,25 @@ jobs:
         name: Prepare the runner (toolchain, disk space)
         run: scripts/cef-build.sh prepare
 
+      - name: Look for the objects of the previous build
+        id: objects
+        if: inputs.resume_run == '' && !inputs.clean
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/cef-build.sh find-objects
+
+      # A failure here only costs build time: fetch builds everything when the
+      # objects are not there.
+      - name: Download them
+        if: steps.objects.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.objects.outputs.name }}
+          path: ${{ runner.temp }}/cef-objects
+          run-id: ${{ steps.objects.outputs.run }}
+          github-token: ${{ github.token }}
+
       - name: Check out CEF and Chromium, patch and configure
         if: inputs.resume_run == ''
         run: scripts/cef-build.sh fetch
@@ -138,6 +163,43 @@ jobs:
           path: ${{ runner.temp }}/cef-distrib/
           if-no-files-found: error
           retention-days: 30
+
+      # The objects of the build, for the next one to start from. Last, as save-objects
+      # deletes the output directory as it packs it; a failure costs the next
+      # build its time, not this one its distribution.
+      - &save-objects
+        name: Pack the objects for the next build
+        id: save-objects
+        if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        # It starts a few minutes after the build stopped at the latest (minute
+        # 300): the job ends by minute 345 or so.
+        timeout-minutes: 30
+        run: scripts/cef-build.sh save-objects
+
+      - &upload-objects
+        name: Upload the objects
+        id: upload-objects
+        if: steps.save-objects.outputs.saved == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.save-objects.outputs.name }}
+          path: ${{ runner.temp }}/cef-objects/
+          # Already compressed with zstd.
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+      - &drop-objects
+        name: Delete the objects of the previous builds
+        if: steps.upload-objects.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/cef-build.sh drop-objects
 
       - &save
         name: Pack the build tree for the next job
@@ -200,6 +262,9 @@ jobs:
       - *check-codecs
       - *distrib
       - *upload-distrib
+      - *save-objects
+      - *upload-objects
+      - *drop-objects
       - *save
       - *upload-state
       - *drop-previous

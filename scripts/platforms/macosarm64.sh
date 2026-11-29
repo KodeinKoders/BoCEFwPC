@@ -17,6 +17,13 @@ XCODE_VERSION="${XCODE_VERSION:-26.0.1}"
 # everything again.
 XCODE_APP=/Applications/Xcode-cef.app
 
+# The SDK's headers are the system's, which ninja does not watch: objects built
+# with another Xcode are not used.
+platform_toolchain_key() {
+  xcodebuild -version | tr '\n' ' '
+  echo "sdk $(xcrun --sdk macosx --show-sdk-version)"
+}
+
 platform_prepare() {
   # Spotlight would index the tens of GB that the build writes.
   sudo mdutil -a -i off > /dev/null 2>&1 || true

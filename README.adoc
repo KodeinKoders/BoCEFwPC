@@ -42,7 +42,7 @@ The platforms are those of link:platforms.json[`platforms.json`], and https://gi
 | 33
 |===
 
-The jobs and hours are those that the build of CEF 150.0.24 took.
+The jobs and hours are those that the build of CEF 150.0.24 took, from nothing; one that starts from the objects of the previous version should take less (see <<incremental-builds>>).
 The arm64 builds of Linux and Windows are cross-compiled on x64 runners, as CEF's own.
 
 
@@ -88,6 +88,32 @@ A cross-compiled build takes longer than the native one of the same system, as i
 The method comes from https://github.com/qinuoyun/bottreas-cef[bottreas-cef], itself adapted from https://github.com/dpfaffenbauer/OpenArch[OpenArch].
 
 
+[#incremental-builds]
+=== Building only what changed
+
+A build starts from the objects of the previous build of the same platform and CEF branch, so that a new version of an LTS branch rebuilds only what changed.
+
+. The job that finishes a build, once its distribution is uploaded, packs its output directory with the list of its sources (their size, hash and time, `scripts/source-times.py`), and uploads them as the artifact `cef-objects-<platform>-<branch>`, kept for 90 days.
+It deletes those of the previous builds.
+. The first job of the next build checks out its version as usual, unpacks those objects into its output directory, and lets CEF patch and configure.
+. The sources whose content did not change then get back the time they had: ninja, which rebuilds a step when one of its inputs is newer than its outputs, only sees as new the sources that changed.
+The number of steps that ninja has left is in the log and in the summary of that job.
+
+The build starts from nothing when there are no such objects (none yet, or more than 90 days old), when `clean` is checked, or when what ninja does not watch changed (`toolchain_key` in `scripts/cef-build.sh`):
+
+* clang or Rust;
+* the headers that the compile commands take as the system's, which ninja's dependencies leave out: Chromium's libc++, the Linux sysroots, the Xcode of macOS, the Visual Studio and Windows SDK of Windows.
+
+A new Visual Studio in GitHub's Windows image therefore makes the next Windows builds start from nothing.
+What else the objects were compiled with is in their command lines, which ninja compares: other GN args, or Chromium's PGO profile when it changes (several times in the first months of branch 7871, not since 150.0.7871.253), rebuild what they apply to, which can be everything.
+
+[NOTE]
+====
+In a build that started from objects, `check-codecs` finds FFmpeg's H.264 and AAC objects whether this build compiled them or a previous one did.
+What proves that they are in it is that the build files compile them (`fetch` checks that `args.gn` and FFmpeg's build files do) and that ninja leaves no object out of date.
+====
+
+
 == Running a build
 
 In the *Actions* tab, run *Build CEF*:
@@ -98,6 +124,7 @@ In the *Actions* tab, run *Build CEF*:
 `pgo`:: When off, the build does without Chromium's PGO profiles.
 `variables`:: Variables of the platforms' scripts, `NAME=value` separated by spaces: `XCODE_VERSION=26.5` builds with another Xcode than the one that `scripts/platforms/macosarm64.sh` pins.
 `resume_run`, `resume_part`:: Carry on from the build tree that a failed or cancelled run left: its run id, and the number of the job that uploaded it (its artifact `cef-state-<platform>-<part>`, kept for seven days).
+`clean`:: Build everything, without the objects of the previous build (see <<incremental-builds>>).
 
 A job that failed (a lost runner, a network error) can also be run again alone with *Re-run failed jobs*: the tree of the job before it stays until the next one has uploaded its own.
 *Publish CEF* can be run by hand with a run id, to publish that run again.
@@ -111,6 +138,7 @@ The version of a commit of a CEF branch is in the index of https://cef-builds.sp
 ** `XCODE_VERSION` in link:scripts/platforms/macosarm64.sh[`scripts/platforms/macosarm64.sh`], the Xcode of the branch's base SDK, among those of the runner's image;
 ** in link:scripts/lib/windows.sh[`scripts/lib/windows.sh`], which the Windows platforms share, the installer of the Windows SDK that Chromium asks for (`SDK_VERSION` in its `build/vs_toolchain.py`), in `ensure_windows_sdk`, when the runner's image lacks it: the first job fails and says so.
 . Run *Build CEF*.
+Within a branch, it starts from the objects of the previous version (see <<incremental-builds>>); a new branch builds everything.
 
 The first job fails within the hour when the checkout is not the version asked for, or when the build files do not compile FFmpeg's H.264 and AAC decoders (`CODEC_SOURCES` in `scripts/cef-build.sh`, the sources that only FFmpeg's `Chrome` branding compiles: check them in Chromium's `third_party/ffmpeg/ffmpeg_generated.gni` when the version changes).
 
@@ -129,7 +157,7 @@ A platform is two things, and nothing else changes:
 }
 ----
 . A script `scripts/platforms/<name>.sh`, which `scripts/cef-build.sh` sources.
-It sets `ARCH_FLAG`, `OUT_CONFIG`, `ARCH_ENV` and `WORK`, and may set `PY` and `BUILD_TARGETS` and redefine the hooks `platform_prepare`, `platform_after_checkout`, `platform_gn_defines`, `platform_stop_build`, `platform_restore_failed` and `platform_cpus`.
+It sets `ARCH_FLAG`, `OUT_CONFIG`, `ARCH_ENV` and `WORK`, and may set `PY` and `BUILD_TARGETS` and redefine the hooks `platform_prepare`, `platform_after_checkout`, `platform_gn_defines`, `platform_stop_build`, `platform_restore_failed`, `platform_cpus` and `platform_toolchain_key`.
 `load_platform` in `scripts/cef-build.sh` says what each one is for.
 
 The scripts of the platforms already there show how: `scripts/lib/linux.sh`, which `linux64.sh` and `linuxarm64.sh` source, frees the disk, installs Chromium's build dependencies and the sysroots of the CPUs built for, `scripts/lib/windows.sh`, which `windows64.sh` and `windowsarm64.sh` source, installs the Windows SDK and Visual Studio's libraries of the CPU built for, stops ninja with `taskkill` and makes the links that Git Bash's tar cannot make when it unpacks the tree.

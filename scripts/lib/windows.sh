@@ -46,6 +46,15 @@ platform_stop_build() {
 
 platform_cpus() { echo "${NUMBER_OF_PROCESSORS:-4}"; }
 
+# The headers of Visual Studio and of the Windows SDK are the system's, which
+# ninja does not watch: objects built with other versions are not used.
+platform_toolchain_key() {
+  local vs msvc
+  vs="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')"
+  for msvc in "$(cygpath -u "$vs")"/VC/Tools/MSVC/*; do echo "msvc $(basename "$msvc")"; done
+  grep -E '^SDK_VERSION *=' "$SRC/build/vs_toolchain.py" || true
+}
+
 # Git Bash's tar makes a symlink by copying its target (MSYS emulates links),
 # so a link whose target comes later in the archive fails and tar exits 2
 # after unpacking everything else. Makes those links again now that the whole
@@ -55,7 +64,7 @@ platform_restore_failed() {
   if grep -Ev "Cannot create symlink to|Exiting with failure status" "$1" | grep -q .; then return 1; fi
   while IFS= read -r line; do
     [[ $line =~ $pattern ]] || continue
-    link="$(dirname "$WORK")/${BASH_REMATCH[1]}"
+    link="$2/${BASH_REMATCH[1]}"
     target=${BASH_REMATCH[2]}
     rm -rf "$link"
     (

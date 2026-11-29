@@ -9,14 +9,23 @@
 #
 #   print-config            print what is built: version, branch, commit, GN args
 #   prepare                 install what is missing, free disk space (every job)
-#   fetch                   check out CEF and Chromium, patch, configure (first job)
+#   find-objects            find the run whose objects the build can start from (first job)
+#   fetch                   check out CEF and Chromium, patch, configure, and take
+#                           up the objects of OBJECTS_DIR if any (first job)
 #   restore                 unpack the tree that the previous job packed (next jobs)
 #   build                   run ninja until the job's time is nearly up
 #   check-codecs            check that FFmpeg's H.264 and AAC decoders were compiled
 #   distrib                 make cef_binary_<version>_<platform>_minimal.tar.bz2
 #   save                    pack the tree for the next job
+#   save-objects            pack the objects for the next build (last job)
+#   drop-objects            delete the objects that other runs saved for this platform
 #   publish                 upload the distributions of DIST_DIR to their release
 #   drop-artifacts <prefix> delete the artifacts of a run whose name starts with <prefix>
+#
+# A build starts from the objects of the last one of the same platform and CEF
+# branch, when there is one: its output directory, and the list of its sources
+# (scripts/source-times.py), with which the unchanged sources of the new
+# checkout get back their old times, so that ninja rebuilds only what changed.
 #
 # What is specific to a platform is in scripts/platforms/<platform>.sh, which
 # this script sources (see load_platform). A platform is added there and in
@@ -43,6 +52,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE_DIR="${RUNNER_TEMP:-/tmp}/cef-state"
 DIST_DIR="${RUNNER_TEMP:-/tmp}/cef-distrib"
+OBJECTS_DIR="${RUNNER_TEMP:-/tmp}/cef-objects"
 
 # Test data that CEF never builds, dropped after configuring to shrink the tree
 # that every job packs and unpacks (see prune).
@@ -117,12 +127,18 @@ platform_gn_defines() { :; }
 # ninja and its compilers takes on the platform.
 platform_stop_build() { :; }
 
-# Called when tar failed to unpack the tree in restore, with the file of its
-# errors: succeeds when the platform could mend what failed (Git Bash's tar
-# cannot make a link whose target comes later in the archive, for instance).
+# Called when tar failed to unpack an archive, with the file of its errors and
+# the directory it unpacked into: succeeds when the platform could mend what
+# failed (Git Bash's tar cannot make a link whose target comes later in the
+# archive, for instance).
 platform_restore_failed() { return 1; }
 
 platform_cpus() { getconf _NPROCESSORS_ONLN; }
+
+# Prints what else the objects depend on that ninja does not watch, such as the
+# system's headers, which the depfiles leave out: objects whose key differs are
+# not used (see toolchain_key).
+platform_toolchain_key() { :; }
 
 load_platform() {
   local file var
@@ -138,6 +154,8 @@ load_platform() {
   OUT="$SRC/out/$OUT_CONFIG"
   NINJA="$SRC/third_party/ninja/ninja"
   DIST_NAME="cef_binary_${CEF_VERSION}_${PLATFORM}_minimal"
+  # The artifact of the objects that the next build of the branch starts from.
+  OBJECTS_NAME="cef-objects-$PLATFORM-$CEF_BRANCH"
   export PATH="$WORK/depot_tools:$PATH"
 }
 
@@ -176,6 +194,7 @@ print_config() {
   echo "Targets:    ${BUILD_TARGETS[*]}"
   echo "Archive:    $DIST_NAME.tar.bz2"
   echo "GN_DEFINES: $(gn_defines)"
+  echo "Objects:    $OBJECTS_NAME"
 }
 
 prepare() {
@@ -211,6 +230,10 @@ fetch() {
 
   platform_after_checkout
 
+  # The output directory of the last build, which gn gen updates below.
+  local objects=false
+  if restore_objects; then objects=true; fi
+
   # What automate-git.py does before it builds: translate CEF's API files,
   # apply CEF's patches to Chromium, write args.gn and run gn gen. Only the
   # one Release configuration.
@@ -221,8 +244,72 @@ fetch() {
   grep -q 'ffmpeg_branding *= *"Chrome"' "$OUT/args.gn" || fail "args.gn lacks ffmpeg_branding = \"Chrome\"."
   check_configured_codecs
 
+  # Once everything that writes into the sources has run (CEF's patches, its
+  # generated files): the unchanged files get back the times they had when
+  # those objects were built.
+  if [[ $objects == true ]]; then
+    "$PY" "$ROOT/scripts/source-times.py" apply "$SRC" "$OBJECTS_DIR/sources.gz"
+    rm -rf "$OBJECTS_DIR"
+  fi
+
   prune
+  count_steps
   echo "Disk: $(disk)"
+}
+
+# What the objects depend on and ninja does not watch: the compilers, and the
+# headers that the compile commands take as the system's, which the depfiles
+# leave out (-MMD, /showIncludes:user). Objects whose key differs are not used.
+toolchain_key() {
+  local sysroots="$SRC/build/linux/sysroot_scripts/sysroots.json"
+  echo "branch $CEF_BRANCH"
+  grep -hE '^(CLANG|RUST)_(SUB_)?REVISION =' \
+    "$SRC/tools/clang/scripts/update.py" "$SRC/tools/rust/update_rust.py" || true
+  # Chromium's own C++ library, included with -isystem.
+  grep -E "^  '(libcxx|libcxxabi|libunwind|llvm_libc)_revision'" "$SRC/DEPS" || true
+  if [[ -f "$sysroots" ]]; then echo "sysroots $(sha256 < "$sysroots" | cut -d' ' -f1)"; fi
+  platform_toolchain_key
+}
+
+# Unpacks into OUT the output directory that save-objects packed into
+# OBJECTS_DIR, if there is one and it was built with the same toolchains. Fails
+# when the build has to start from nothing.
+restore_objects() {
+  if [[ ! -f "$OBJECTS_DIR/SHA256SUMS" ]]; then
+    echo "No objects of a previous build: building everything."
+    return 1
+  fi
+  if [[ "$(cat "$OBJECTS_DIR/toolchain.txt")" != "$(toolchain_key)" ]]; then
+    echo "::warning::The objects of the previous build were built with other toolchains: building everything."
+    diff "$OBJECTS_DIR/toolchain.txt" <(toolchain_key) || true
+    rm -rf "$OBJECTS_DIR"
+    return 1
+  fi
+  # Not a reason to build everything, but one to expect more steps than the
+  # change of version explains, should a path of the tree be in some command.
+  if [[ "$(cat "$OBJECTS_DIR/work.txt")" != "$WORK" ]]; then
+    echo "::warning::The objects were built in $(cat "$OBJECTS_DIR/work.txt"), this tree is $WORK."
+  fi
+  rm -rf "$OUT"
+  if ! unpack "$OBJECTS_DIR" objects "$SRC/out" || [[ ! -f "$OUT/build.ninja" ]]; then
+    echo "::warning::The objects of the previous build could not be unpacked: building everything."
+    rm -rf "$OUT" "$OBJECTS_DIR"
+    return 1
+  fi
+  echo "Unpacked the objects of the previous build. Disk: $(disk)"
+}
+
+# How many steps ninja has to run, in the log and in the job's summary: the
+# whole build, or what changed since the objects of the previous one.
+count_steps() {
+  local plan="${RUNNER_TEMP:-/tmp}/ninja-plan.txt" steps
+  "$NINJA" -C "$OUT" -n "${BUILD_TARGETS[@]}" > "$plan"
+  steps="$(grep -c '^\[' "$plan" || true)"
+  echo "Ninja has $steps steps to run. The first ones:"
+  grep '^\[' "$plan" | head -n 40 || true
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "Ninja has **$steps** steps to run for ${BUILD_TARGETS[*]}." >> "$GITHUB_STEP_SUMMARY"
+  fi
 }
 
 # Moves PRUNE_DIRS out of the tree unless gn read files from them, then lets
@@ -347,28 +434,70 @@ distrib() {
 save() {
   rm -rf "$STATE_DIR"
   mkdir -p "$STATE_DIR"
-  tar_cmd -C "$(dirname "$WORK")" --remove-files -cf - "$(basename "$WORK")" |
-    zstd -q -T0 -10 --long=27 |
-    split -b 1024m - "$STATE_DIR/cef.tar.zst.part-"
+  pack "$STATE_DIR" cef "$(dirname "$WORK")" "$(basename "$WORK")"
   (cd "$STATE_DIR" && sha256 cef.tar.zst.part-* > SHA256SUMS)
   du -sh "$STATE_DIR"
 }
 
-# Unpacks what save packed. Each part is deleted once it has been read.
+# Unpacks what save packed.
 restore() {
-  local part rc=0 errors
-  errors="$(mktemp)"
-  (cd "$STATE_DIR" && sha256 -c SHA256SUMS)
-  mkdir -p "$(dirname "$WORK")"
-  for part in "$STATE_DIR"/cef.tar.zst.part-*; do
-    cat "$part"
-    rm "$part"
-  done | zstd -d -q --long=27 | tar_cmd -C "$(dirname "$WORK")" -xf - 2> "$errors" || rc=$?
-  cat "$errors" >&2
-  if (( rc != 0 )); then platform_restore_failed "$errors" || fail "tar failed (exit $rc)."; fi
+  unpack "$STATE_DIR" cef "$(dirname "$WORK")" || fail "Could not unpack the tree."
   [[ -d "$OUT" ]] || fail "The unpacked tree has no $OUT."
   platform_after_checkout
   echo "Disk: $(disk)"
+}
+
+# Packs the output directory and the list of the sources into OBJECTS_DIR, for
+# the next build of the branch to start from (see fetch). In the last job, once
+# the distribution is uploaded: OUT is deleted as it is packed. Sets the step
+# outputs "saved" and "name", the artifact's. It starts at most a few minutes
+# after BUILD_UNTIL_MINUTE, and its step's timeout keeps the job within 360.
+save_objects() {
+  output "name=$OBJECTS_NAME"
+  rm -rf "$OBJECTS_DIR"
+  mkdir -p "$OBJECTS_DIR"
+  toolchain_key > "$OBJECTS_DIR/toolchain.txt"
+  echo "$WORK" > "$OBJECTS_DIR/work.txt"
+  "$PY" "$ROOT/scripts/source-times.py" record "$SRC" "$OBJECTS_DIR/sources.gz"
+  pack "$OBJECTS_DIR" objects "$SRC/out" "$OUT_CONFIG"
+  (cd "$OBJECTS_DIR" && sha256 toolchain.txt work.txt sources.gz objects.tar.zst.part-* > SHA256SUMS)
+  du -sh "$OBJECTS_DIR"
+  output saved=true
+}
+
+# Packs <parent>/<name> into parts of 1 GB, <dir>/<archive>.tar.zst.part-*.
+# Each file is deleted as soon as it is packed, so that the tree and its archive
+# never need the disk at once. zstd writes one file, which split cuts once it is
+# written: in Git Bash, zstd writing into a pipe to split took twice as long
+# (39 minutes for a checkout of Windows, against 19).
+pack() {
+  local whole="$1/$2.tar.zst" parent="$3" name="$4"
+  tar_cmd -C "$parent" --remove-files -cf - "$name" |
+    zstd -q -T0 -10 --long=27 -o "$whole"
+  split -b 1024m "$whole" "$whole.part-"
+  rm "$whole"
+}
+
+# Unpacks what pack packed into <dir> into <dest>. Each part is deleted once it
+# has been read.
+unpack() {
+  local dir="$1" whole="$1/$2.tar.zst" dest="$3" part rc=0 errors
+  errors="$(mktemp)"
+  (cd "$dir" && sha256 -c SHA256SUMS) || return 1
+  mkdir -p "$dest"
+  # The parts joined into one file, which zstd reads: through a pipe from cat,
+  # Git Bash took twice as long to unpack (16 minutes against 8 on Windows).
+  rm -f "$whole"
+  for part in "$whole".part-*; do
+    cat "$part" >> "$whole" || return 1
+    rm "$part"
+  done
+  zstd -d -q --long=27 -c "$whole" | tar_cmd -C "$dest" -xf - 2> "$errors" || rc=$?
+  rm -f "$whole"
+  cat "$errors" >&2
+  if (( rc != 0 )); then
+    platform_restore_failed "$errors" "$dest" || { echo "tar failed (exit $rc)." >&2; return 1; }
+  fi
 }
 
 # Creates the release of the distributions in DIST_DIR (one sub-directory per
@@ -431,6 +560,33 @@ drop_artifacts() {
     done
 }
 
+# Sets the step output "run" to the run that saved the latest objects of the
+# platform and branch, or to nothing, and "name" to their artifact's.
+find_objects() {
+  local run
+  output "name=$OBJECTS_NAME"
+  run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$OBJECTS_NAME&per_page=100" \
+    --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')"
+  if [[ -n "$run" ]]; then
+    echo "Starting from the objects $OBJECTS_NAME of run $run."
+  else
+    echo "No objects $OBJECTS_NAME: building everything."
+  fi
+  output "run=$run"
+}
+
+# Deletes the objects of the platform and branch that other runs saved, once
+# this run has uploaded its own.
+drop_objects() {
+  local id
+  gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$OBJECTS_NAME&per_page=100" \
+    --jq ".artifacts[] | select(.workflow_run.id != ${GITHUB_RUN_ID:?}) | .id" |
+    while read -r id; do
+      gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+      echo "Deleted artifact $id"
+    done
+}
+
 # ---------------------------------------------------------------------------
 # Running a stage
 
@@ -471,7 +627,7 @@ annotate_failure() {
 
 stage="${1:-}"
 case "$stage" in
-  print-config | prepare | fetch | restore | build | check-codecs | distrib | save)
+  print-config | prepare | find-objects | fetch | restore | build | check-codecs | distrib | save | save-objects | drop-objects)
     load_version
     load_platform
     run_stage "$(echo "$stage" | tr - _)"
@@ -479,7 +635,7 @@ case "$stage" in
   publish) run_stage publish ;;
   drop-artifacts) drop_artifacts "${2:-}" ;;
   *)
-    echo "usage: $0 print-config|prepare|fetch|restore|build|check-codecs|distrib|save|publish|drop-artifacts <prefix>" >&2
+    echo "usage: $0 print-config|prepare|find-objects|fetch|restore|build|check-codecs|distrib|save|save-objects|drop-objects|publish|drop-artifacts <prefix>" >&2
     exit 2
     ;;
 esac
