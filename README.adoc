@@ -10,7 +10,40 @@ The official builds at https://cef-builds.spotifycdn.com/index.html[cef-builds.s
 This repository builds the same "minimal" distributions with them, under the official file names, so that a project that downloads the official archive only has to change its URL.
 
 The version built is in link:CEF_VERSION[`CEF_VERSION`]: CEF 150 (branch 7871, an LTS branch), the one that https://github.com/JetBrains/jcef[JetBrains' JCEF] is built against.
-The platforms are those of link:platforms.json[`platforms.json`]: macOS arm64 (`macosarm64`), Linux x64 (`linux64`), Linux arm64 (`linuxarm64`), Windows x64 (`windows64`) and Windows arm64 (`windowsarm64`); the arm64 ones of Linux and Windows are cross-compiled on x64 runners, as CEF's own.
+The platforms are those of link:platforms.json[`platforms.json`], and https://github.com/KodeinKoders/BoCEFwPC/releases/tag/150.0.24%2Bg62e98ba%2Bchromium-150.0.7871.289[the release of CEF 150.0.24] has all five:
+
+[cols="2,3,1,1"]
+|===
+| Platform | Built on | Jobs | Hours
+
+| `macosarm64`, macOS arm64
+| `macos-26` (arm64)
+| 4
+| 17½
+
+| `linux64`, Linux x64
+| `ubuntu-24.04` (x64)
+| 3
+| 12½
+
+| `linuxarm64`, Linux arm64
+| `ubuntu-24.04` (x64), cross-compiled
+| 4
+| 20
+
+| `windows64`, Windows x64
+| `windows-2025` (x64)
+| 4
+| 21½
+
+| `windowsarm64`, Windows arm64
+| `windows-2025` (x64), cross-compiled
+| 6
+| 33
+|===
+
+The jobs and hours are those that the build of CEF 150.0.24 took.
+The arm64 builds of Linux and Windows are cross-compiled on x64 runners, as CEF's own.
 
 
 == The releases
@@ -20,6 +53,12 @@ Each release is tagged with the CEF version it holds (`150.0.24+g62e98ba+chromiu
 * `cef_binary_<version>_<platform>_minimal.tar.bz2`, the distribution;
 * its SHA-256, `….tar.bz2.sha256`;
 * the `args.gn` it was built with, `….args.gn`.
+
+An archive downloads from the release, with the version as it is, `+` included:
+
+....
+https://github.com/KodeinKoders/BoCEFwPC/releases/download/<version>/cef_binary_<version>_<platform>_minimal.tar.bz2
+....
 
 The GN args are CEF's own, plus those of `gn_defines` in link:scripts/cef-build.sh[`scripts/cef-build.sh`] and of the platform's script:
 
@@ -43,7 +82,8 @@ So a platform's build is a chain of jobs (link:.github/workflows/build-platform.
 . The job that finishes checks that FFmpeg's H.264 and AAC decoders were compiled, makes the minimal distribution with `make_distrib.py`, and uploads it as an artifact.
 
 When the run ends, link:.github/workflows/publish.yml[`publish.yml`] publishes the distributions it made to the release of their version, and deletes the build trees when the run succeeded: those of a failed or cancelled run stay seven days, to carry on from them.
-A macOS arm64 build should take about four jobs; Linux and Windows builds run on runners of four cores, and may take a few more.
+The platforms build side by side, each in its own chain of jobs, so a run lasts as long as its slowest platform: Windows arm64, about a day and a half (see the table at the top).
+A cross-compiled build takes longer than the native one of the same system, as it compiles the tools that the build runs (V8's snapshot generator among them) for x64 too.
 
 The method comes from https://github.com/qinuoyun/bottreas-cef[bottreas-cef], itself adapted from https://github.com/dpfaffenbauer/OpenArch[OpenArch].
 
@@ -85,7 +125,7 @@ A platform is two things, and nothing else changes:
 ----
 {
     "macosarm64": { "runner": "macos-26" },
-    "linuxarm64": { "runner": "ubuntu-24.04-arm" }
+    "linuxarm64": { "runner": "ubuntu-24.04" }
 }
 ----
 . A script `scripts/platforms/<name>.sh`, which `scripts/cef-build.sh` sources.
