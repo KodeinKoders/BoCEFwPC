@@ -1,0 +1,65 @@
+name: Watch CEF
+
+# Every night, looks for a new version on the CEF branch of CEF_VERSION (an LTS
+# branch, which gets a commit every one to three weeks, between the afternoon
+# and 1:30 of the night, Paris time). When there is one, writes it in
+# CEF_VERSION on main and starts Build CEF for every platform of platforms.json.
+#
+# A version is started once: the next nights, CEF_VERSION has it already. A
+# build that fails is carried on by hand (Re-run failed jobs, resume_run).
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+      timezone: Europe/Paris
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only say whether there is a new version, without building it
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # commits CEF_VERSION
+  actions: write # starts Build CEF
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Look for a new version
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Its credentials stay, for the push of CEF_VERSION.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Compute the version of the branch's last commit
+        id: latest
+        run: scripts/cef-build.sh latest-version
+
+      - name: Write it in CEF_VERSION
+        if: steps.latest.outputs.new == 'true' && !inputs.dry_run
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          echo "$VERSION" > CEF_VERSION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Move to CEF $VERSION" CEF_VERSION
+          git push origin HEAD:main
+
+      # The version is also given as cef_version, for the name of the run.
+      - name: Build it for every platform
+        if: steps.latest.outputs.new == 'true' && !inputs.dry_run
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          platforms="$(jq -r 'keys_unsorted | join(",")' platforms.json)"
+          gh workflow run build.yml --ref main -f platforms="$platforms" -f cef_version="$VERSION"
+          echo "Started Build CEF of $VERSION for $platforms." | tee -a "$GITHUB_STEP_SUMMARY"

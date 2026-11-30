@@ -10,7 +10,7 @@ The official builds at https://cef-builds.spotifycdn.com/index.html[cef-builds.s
 This repository builds the same "minimal" distributions with them, under the official file names, so that a project that downloads the official archive only has to change its URL.
 
 The version built is in link:CEF_VERSION[`CEF_VERSION`]: CEF 150 (branch 7871, an LTS branch), the one that https://github.com/JetBrains/jcef[JetBrains' JCEF] is built against.
-The platforms are those of link:platforms.json[`platforms.json`], and https://github.com/KodeinKoders/BoCEFwPC/releases/tag/150.0.24%2Bg62e98ba%2Bchromium-150.0.7871.289[the release of CEF 150.0.24] has all five:
+The platforms are those of link:platforms.json[`platforms.json`], and https://github.com/KodeinKoders/BoCEFwPC/releases[the releases] have all five since CEF 150.0.24:
 
 [cols="2,3,1,1"]
 |===
@@ -114,6 +114,7 @@ What proves that they are in it is that the build files compile them (`fetch` ch
 ====
 
 
+[#running-a-build]
 == Running a build
 
 In the *Actions* tab, run *Build CEF*:
@@ -131,6 +132,16 @@ A job that failed (a lost runner, a network error) can also be run again alone w
 
 
 == Moving to another version
+
+Within the branch of `CEF_VERSION`, *Watch CEF* (link:.github/workflows/watch.yml[`watch.yml`]) moves to the new versions by itself, every night at 2:00, Paris time.
+It computes the version of the branch's last commit with CEF's `tools/cef_version.py` (`scripts/cef-build.sh latest-version`), and when it is a new one, writes it in `CEF_VERSION` on `main` and runs *Build CEF* for every platform of `platforms.json`.
+It starts a version once: a build that fails is carried on by hand (see <<running-a-build>>).
+Run by hand, it does the same at once, or only says whether there is a new version with `dry_run`.
+
+NOTE: GitHub disables the scheduled workflows of a public repository after 60 days without activity, which the commits of `CEF_VERSION` count as.
+*Watch CEF* is enabled again in the *Actions* tab.
+
+To move to another version by hand, or to another branch:
 
 . Write the version in `CEF_VERSION`, as in the official archive names.
 The version of a commit of a CEF branch is in the index of https://cef-builds.spotifycdn.com/index.html[the official builds], or is given by `tools/cef_version.py current` in a checkout.

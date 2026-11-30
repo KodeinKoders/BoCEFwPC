@@ -19,6 +19,8 @@
 #   save                    pack the tree for the next job
 #   save-objects            pack the objects for the next build (last job)
 #   drop-objects            delete the objects that other runs saved for this platform
+#   latest-version          the version of the last commit of CEF_VERSION's branch,
+#                           and whether it is a new one (.github/workflows/watch.yml)
 #   publish                 upload the distributions of DIST_DIR to their release
 #   drop-artifacts <prefix> delete the artifacts of a run whose name starts with <prefix>
 #
@@ -33,7 +35,7 @@
 #
 # Settings come from the environment:
 #   PLATFORM               the platform, a file of scripts/platforms without its .sh
-#                          (every stage but publish and drop-artifacts)
+#                          (every stage but latest-version, publish and drop-artifacts)
 #   CEF_VERSION            as in the official archive names; the file CEF_VERSION when empty
 #   CEF_BRANCH, CEF_COMMIT read from CEF_VERSION when empty
 #   GN_DEFINES_EXTRA       GN args added after the others, which they override
@@ -587,6 +589,37 @@ drop_objects() {
     done
 }
 
+# Computes the version of the last commit of CEF_BRANCH, with CEF's own
+# tools/cef_version.py, and outputs it (version=) and whether it is another one
+# than CEF_VERSION (new=). cef_version.py counts the branch's commits with
+# "git cherry origin/master", which needs a whole clone, master included, and
+# reads Chromium's version from its chrome/VERSION alone: that file is written
+# from the Chromium tag that the branch asks for.
+latest_version() {
+  local dir="${RUNNER_TEMP:-/tmp}/cef-latest" tag latest new=false
+  rm -rf "$dir"
+  mkdir -p "$dir/src/chrome"
+  git clone -q --branch "$CEF_BRANCH" https://github.com/chromiumembedded/cef.git "$dir/src/cef"
+  tag="$(sed -nE "s/.*'chromium_checkout': *'refs\/tags\/([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)'.*/\1/p" "$dir/src/cef/CHROMIUM_BUILD_COMPATIBILITY.txt")"
+  [[ -n "$tag" ]] || fail "No Chromium tag in CEF's CHROMIUM_BUILD_COMPATIBILITY.txt."
+  echo "$tag" | awk -F. '{ printf "MAJOR=%s\nMINOR=%s\nBUILD=%s\nPATCH=%s\n", $1, $2, $3, $4 }' > "$dir/src/chrome/VERSION"
+  latest="$("$PY" "$dir/src/cef/tools/cef_version.py" current "$dir/src" | tr -d '\r')"
+  rm -rf "$dir"
+  [[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+\+g[0-9a-f]+\+chromium-$tag$ ]] ||
+    fail "cef_version.py gave '$latest', not a version of branch $CEF_BRANCH at Chromium $tag."
+  if [[ "$latest" != "$CEF_VERSION" ]]; then new=true; fi
+  echo "Branch $CEF_BRANCH: $latest (CEF_VERSION: $CEF_VERSION)."
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    if [[ $new == true ]]; then
+      echo "New version on branch $CEF_BRANCH: **$latest** (CEF_VERSION is $CEF_VERSION)." >> "$GITHUB_STEP_SUMMARY"
+    else
+      echo "Branch $CEF_BRANCH is still at $latest." >> "$GITHUB_STEP_SUMMARY"
+    fi
+  fi
+  output "version=$latest"
+  output "new=$new"
+}
+
 # ---------------------------------------------------------------------------
 # Running a stage
 
@@ -632,10 +665,14 @@ case "$stage" in
     load_platform
     run_stage "$(echo "$stage" | tr - _)"
     ;;
+  latest-version)
+    load_version
+    run_stage latest_version
+    ;;
   publish) run_stage publish ;;
   drop-artifacts) drop_artifacts "${2:-}" ;;
   *)
-    echo "usage: $0 print-config|prepare|find-objects|fetch|restore|build|check-codecs|distrib|save|save-objects|drop-objects|publish|drop-artifacts <prefix>" >&2
+    echo "usage: $0 print-config|prepare|find-objects|fetch|restore|build|check-codecs|distrib|save|save-objects|drop-objects|latest-version|publish|drop-artifacts <prefix>" >&2
     exit 2
     ;;
 esac
