@@ -9,8 +9,9 @@ name: Watch CEF
 # build that fails is carried on by hand (Re-run failed jobs, resume_run).
 
 on:
+  # Not on the hour, when GitHub delays scheduled runs the most, or drops them.
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "17 2 * * *"
       timezone: Europe/Paris
   workflow_dispatch:
     inputs:

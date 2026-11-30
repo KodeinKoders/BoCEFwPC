@@ -133,7 +133,7 @@ A job that failed (a lost runner, a network error) can also be run again alone w
 
 == Moving to another version
 
-Within the branch of `CEF_VERSION`, *Watch CEF* (link:.github/workflows/watch.yml[`watch.yml`]) moves to the new versions by itself, every night at 2:00, Paris time.
+Within the branch of `CEF_VERSION`, *Watch CEF* (link:.github/workflows/watch.yml[`watch.yml`]) moves to the new versions by itself, every night at 2:17, Paris time.
 It computes the version of the branch's last commit with CEF's `tools/cef_version.py` (`scripts/cef-build.sh latest-version`), and when it is a new one, writes it in `CEF_VERSION` on `main` and runs *Build CEF* for every platform of `platforms.json`.
 It starts a version once: a build that fails is carried on by hand (see <<running-a-build>>).
 Run by hand, it does the same at once, or only says whether there is a new version with `dry_run`.
