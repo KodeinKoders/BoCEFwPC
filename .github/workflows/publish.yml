@@ -1,16 +1,24 @@
 name: Publish CEF
 
-# Publishes the distributions that a "Build CEF" run made, as soon as that run
-# ends, whatever happened to its other platforms: a platform that fails does not
-# hold back those that finished, and a platform built again in a later run adds
-# itself to the same release (its tag is the CEF version). Uploads replace the
-# assets of the same name. Started by hand with a run id, it publishes that run
-# again.
+# Publishes the distributions that a "Build CEF" run made. It is that run's last
+# job, which build.yml calls once its platforms are done, whatever happened to
+# them: a platform that fails does not hold back those that finished, and a
+# platform built again in a later run adds itself to the same release (its tag
+# is the CEF version). Uploads replace the assets of the same name.
+#
+# It is called rather than started by the end of the run (workflow_run): GitHub
+# starts no workflow on the end of a run that the GITHUB_TOKEN started, as Watch
+# CEF starts Build CEF. The release is made on the tag that the run's first job
+# made (see tag_version in scripts/cef-build.sh). Started by hand with a run id,
+# it publishes that run again.
 
 on:
-  workflow_run:
-    workflows: [Build CEF]
-    types: [completed]
+  workflow_call:
+    inputs:
+      drop_trees:
+        description: Delete the run's build trees, when all its platforms succeeded
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       run_id:
@@ -28,7 +36,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+      SOURCE_RUN_ID: ${{ inputs.run_id || github.run_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,5 +64,5 @@ jobs:
       # Only a run that succeeded: a failed or cancelled one keeps its trees, to
       # carry on from them (resume_run) within their seven days.
       - name: Delete the run's remaining build trees
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+        if: inputs.drop_trees
         run: scripts/cef-build.sh drop-artifacts cef-state-

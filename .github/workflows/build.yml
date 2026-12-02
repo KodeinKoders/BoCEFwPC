@@ -4,7 +4,7 @@ run-name: CEF ${{ inputs.cef_version || 'of CEF_VERSION' }} with codecs (${{ inp
 # Builds CEF from source with the proprietary codecs (H.264, AAC, HEVC) that the
 # official builds leave out (https://github.com/chromiumembedded/cef/issues/3559),
 # for each platform asked, and leaves the "minimal" binary distributions as
-# artifacts, which publish.yml publishes when the run ends.
+# artifacts, which its last job publishes (publish.yml).
 #
 # Started by hand: Actions > Build CEF > Run workflow. Each platform is a chain
 # of jobs of its own (build-platform.yml), side by side with the others. The
@@ -42,8 +42,8 @@ on:
         default: false
 
 # The build jobs run Chromium's toolchains and hooks for hours: they only read
-# the repository, and delete this run's artifacts. Only publish.yml writes the
-# release.
+# the repository, and delete this run's artifacts. Only the first job writes
+# the tag of the release, and the last one the release.
 permissions:
   contents: read
   actions: write # deleting the build trees that the next job unpacked
@@ -58,6 +58,8 @@ jobs:
   platforms:
     name: Platforms
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag of the release
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
@@ -73,6 +75,14 @@ jobs:
           matrix="$(scripts/matrix.sh "$PLATFORMS")"
           echo "$matrix" | jq .
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+      # Now, while the commit of the run is still main's head: see tag_version
+      # in scripts/cef-build.sh.
+      - name: Tag the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CEF_VERSION: ${{ inputs.cef_version }}
+        run: scripts/cef-build.sh tag
 
   build:
     name: ${{ matrix.platform }}
@@ -92,3 +102,17 @@ jobs:
       resume_run: ${{ inputs.resume_run }}
       resume_part: ${{ inputs.resume_part }}
       clean: ${{ inputs.clean }}
+
+  # Once every platform is done, even when one failed or the run was cancelled:
+  # those that finished are published. "Re-run failed jobs" runs it again, which
+  # adds the platforms built again to the release.
+  publish:
+    name: Publish
+    needs: build
+    if: always()
+    permissions:
+      contents: write # the release
+      actions: write # reading the run's artifacts, deleting its build trees
+    uses: ./.github/workflows/publish.yml
+    with:
+      drop_trees: ${{ needs.build.result == 'success' }}

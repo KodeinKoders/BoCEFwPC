@@ -21,6 +21,7 @@
 #   drop-objects            delete the objects that other runs saved for this platform
 #   latest-version          the version of the last commit of CEF_VERSION's branch,
 #                           and whether it is a new one (.github/workflows/watch.yml)
+#   tag                     tag the run's commit with CEF_VERSION, for its release (.github/workflows/build.yml)
 #   publish                 upload the distributions of DIST_DIR to their release
 #   drop-artifacts <prefix> delete the artifacts of a run whose name starts with <prefix>
 #
@@ -35,7 +36,7 @@
 #
 # Settings come from the environment:
 #   PLATFORM               the platform, a file of scripts/platforms without its .sh
-#                          (every stage but latest-version, publish and drop-artifacts)
+#                          (every stage but latest-version, tag, publish and drop-artifacts)
 #   CEF_VERSION            as in the official archive names; the file CEF_VERSION when empty
 #   CEF_BRANCH, CEF_COMMIT read from CEF_VERSION when empty
 #   GN_DEFINES_EXTRA       GN args added after the others, which they override
@@ -502,6 +503,23 @@ unpack() {
   fi
 }
 
+# Tags the commit of this run with CEF_VERSION, the tag of its release, unless
+# that tag is there already. GitHub refuses the GITHUB_TOKEN a tag on a commit
+# whose workflows differ from those of the default branch's head, which the
+# commit of a run becomes when a workflow changes in the day and a half that the
+# run lasts: the tag is made when the run starts, and publish makes the release
+# on it. The build goes on without it, which leaves the release to make by hand.
+tag_version() {
+  local repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+  if [[ -n "$(git ls-remote "$repo" "refs/tags/$CEF_VERSION")" ]]; then
+    echo "The tag $CEF_VERSION is there already."
+  elif gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$CEF_VERSION" -f sha="$GITHUB_SHA" > /dev/null; then
+    echo "Tagged $GITHUB_SHA with $CEF_VERSION."
+  else
+    echo "::warning title=No tag $CEF_VERSION::GitHub refused the tag, which the release of this run needs: push it on $GITHUB_SHA by hand, then run Publish CEF with this run's id."
+  fi
+}
+
 # Creates the release of the distributions in DIST_DIR (one sub-directory per
 # platform there), or adds them to it. Its tag is their CEF version, read from
 # their names: the build may have been given another one than CEF_VERSION.
@@ -527,6 +545,10 @@ H.264, AAC and HEVC are covered by patents in many countries: whoever distribute
 Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${SOURCE_RUN_ID:-$GITHUB_RUN_ID}"
   if gh release view "$version" > /dev/null 2>&1; then
     gh release upload "$version" "${files[@]}" --clobber
+  elif [[ -n "$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$version")" ]]; then
+    # Made by the tag stage when the run started: see tag_version.
+    gh release create "$version" "${files[@]}" --verify-tag \
+      --title "CEF $version with proprietary codecs" --notes "$notes"
   else
     # The commit that the build ran on, not the branch's head now.
     target="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${SOURCE_RUN_ID:-$GITHUB_RUN_ID}" --jq .head_sha)"
@@ -669,10 +691,14 @@ case "$stage" in
     load_version
     run_stage latest_version
     ;;
+  tag)
+    load_version
+    run_stage tag_version
+    ;;
   publish) run_stage publish ;;
   drop-artifacts) drop_artifacts "${2:-}" ;;
   *)
-    echo "usage: $0 print-config|prepare|find-objects|fetch|restore|build|check-codecs|distrib|save|save-objects|drop-objects|latest-version|publish|drop-artifacts <prefix>" >&2
+    echo "usage: $0 print-config|prepare|find-objects|fetch|restore|build|check-codecs|distrib|save|save-objects|drop-objects|latest-version|tag|publish|drop-artifacts <prefix>" >&2
     exit 2
     ;;
 esac
