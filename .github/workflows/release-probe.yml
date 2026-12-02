@@ -17,17 +17,11 @@ jobs:
       GH_REPO: ${{ github.repository }}
       OLD: 152ad3f277de594acf2f8386e7dc1b6b0d8e511c
     steps:
-      - name: A, release on main's head
-        run: gh release create probe-a --target "$GITHUB_SHA" --prerelease --title probe-a --notes probe || echo "A FAILED"
-      - name: B, release on the old commit
-        run: gh release create probe-b --target "$OLD" --prerelease --title probe-b --notes probe || echo "B FAILED"
-      - name: C, tag on the old commit
-        run: gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/probe-c -f sha="$OLD" --jq .ref || echo "C FAILED"
-      - name: D, release on that existing tag
-        run: gh release create probe-c --verify-tag --prerelease --title probe-c --notes probe || echo "D FAILED"
+      - name: E, release without target on an existing tag of the old commit
+        run: gh release create probe-e --verify-tag --prerelease --title probe-e --notes probe || echo "E FAILED"
       - name: Clean up
         if: always()
         run: |
-          for t in probe-a probe-b probe-c; do
+          for t in probe-e; do
             gh release delete "$t" --yes --cleanup-tag 2>/dev/null || gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$t" 2>/dev/null || true
           done
