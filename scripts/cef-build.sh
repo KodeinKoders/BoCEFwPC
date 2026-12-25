@@ -43,6 +43,8 @@
 #   CEF_PGO                "false" to build without Chromium's PGO profiles
 #   JOB_START              when the job started (seconds since the epoch), for build
 #   BUILD_UNTIL_MINUTE     how many minutes after JOB_START the build stops (300)
+#   STOP_AFTER_FETCH       "true" to fail once fetch has counted the steps, to see
+#                          what ninja would rebuild without building nor publishing
 #   SOURCE_RUN_ID          publish and drop-artifacts: the run whose artifacts they
 #                          handle (this run when empty)
 #
@@ -255,9 +257,20 @@ fetch() {
     rm -rf "$OBJECTS_DIR"
   fi
 
+  regenerate
   prune
   count_steps
   echo "Disk: $(disk)"
+  if [[ "${STOP_AFTER_FETCH:-}" == true ]]; then
+    fail "Stopping before the build, as STOP_AFTER_FETCH asks."
+  fi
+}
+
+# Lets ninja run gn again if what gn read is newer than the build files, as the
+# files that source-times.py did not know are: a dry run (prune, count_steps)
+# stops once it has regenerated them, as if that were the only step.
+regenerate() {
+  "$NINJA" -C "$OUT" build.ninja
 }
 
 # What the objects depend on and ninja does not watch: the compilers, and the
@@ -302,17 +315,24 @@ restore_objects() {
   echo "Unpacked the objects of the previous build. Disk: $(disk)"
 }
 
-# How many steps ninja has to run, in the log and in the job's summary: the
-# whole build, or what changed since the objects of the previous one.
+# How many steps ninja has to run, and why, in the log and in the job's
+# summary: the whole build, or what changed since the objects of the previous
+# one. At most: a dry run cannot know which generated files come out the same,
+# and spare what depends on them (restat).
 count_steps() {
-  local plan="${RUNNER_TEMP:-/tmp}/ninja-plan.txt" steps
-  "$NINJA" -C "$OUT" -n "${BUILD_TARGETS[@]}" > "$plan"
+  local plan="${RUNNER_TEMP:-/tmp}/ninja-plan.txt" explain="${RUNNER_TEMP:-/tmp}/ninja-explain.txt" steps
+  if ! "$NINJA" -C "$OUT" -n -d explain "${BUILD_TARGETS[@]}" > "$plan" 2> "$explain"; then
+    grep -v '^ninja explain: ' "$explain" | tail -n 20
+    fail "ninja's dry run failed."
+  fi
   steps="$(grep -c '^\[' "$plan" || true)"
-  echo "Ninja has $steps steps to run. The first ones:"
+  echo "Ninja has at most $steps steps to run. The first ones:"
   grep '^\[' "$plan" | head -n 40 || true
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    echo "Ninja has **$steps** steps to run for ${BUILD_TARGETS[*]}." >> "$GITHUB_STEP_SUMMARY"
+    echo "Ninja has at most **$steps** steps to run for ${BUILD_TARGETS[*]}." >> "$GITHUB_STEP_SUMMARY"
   fi
+  "$PY" "$ROOT/scripts/ninja-explain.py" "$explain" ${GITHUB_STEP_SUMMARY:+"$GITHUB_STEP_SUMMARY"} ||
+    echo "::warning::Could not sum up why ninja runs its steps."
 }
 
 # Moves PRUNE_DIRS out of the tree unless gn read files from them, then lets
