@@ -266,10 +266,16 @@ fetch() {
   fi
 }
 
-# Lets ninja run gn again if what gn read is newer than the build files, as the
-# files that source-times.py did not know are: a dry run (prune, count_steps)
-# stops once it has regenerated them, as if that were the only step.
+# Runs gn again, now that source-times.py gave back their times to the sources.
+# The macOS toolchain puts in the link and libtool commands the times of its
+# scripts (TOOL_VERSION, build/toolchain/apple/toolchain.gni), which gn gen read
+# in the fresh checkout: those commands would differ from the previous build's,
+# and ninja would link everything again, the code generators too, then rerun
+# them and compile what includes what they generate. A dry run (prune,
+# count_steps) would also stop once ninja has regenerated its files, as if that
+# were the only step.
 regenerate() {
+  touch "$OUT/args.gn"
   "$NINJA" -C "$OUT" build.ninja
 }
 

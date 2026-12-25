@@ -98,6 +98,7 @@ A build starts from the objects of the previous build of the same platform and C
 It deletes those of the previous builds.
 . The first job of the next build checks out its version as usual, unpacks those objects into its output directory, and lets CEF patch and configure.
 . The sources whose content did not change then get back the time they had: ninja, which rebuilds a step when one of its inputs is newer than its outputs, only sees as new the sources that changed.
+gn runs again after that: the macOS toolchain puts the times of its scripts in its link commands, which would otherwise all differ from the previous build's.
 The number of steps that ninja has left is in the log and in the summary of that job, with why ninja runs them: the inputs that make the most steps out of date (`scripts/ninja-explain.py`).
 With `STOP_AFTER_FETCH=true` in `variables`, the job stops there, failed: it shows what ninja would rebuild, without building or publishing anything.
 

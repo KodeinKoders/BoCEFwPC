@@ -53,6 +53,7 @@ def main(argv):
     reasons = collections.Counter()
     inputs = collections.Counter()
     commands = collections.Counter()
+    changed = []
     rebuilt = collections.Counter()
     with open(argv[1], encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -70,6 +71,7 @@ def main(argv):
                     reasons[reason] += 1
                     if reason == "its command line changed":
                         commands[area(match.group(1))] += 1
+                        changed.append(match.group(1))
                     elif reason == "an input is out of date":
                         rebuilt[match.group(1)] += 1
                     break
@@ -87,6 +89,7 @@ def main(argv):
         lines += ["", "The inputs that other steps make, by how many steps wait for them:"] + table(rebuilt, TOP)
     if commands:
         lines += ["", "The steps whose command line changed, by part of the tree:"] + table(commands, TOP)
+        lines += ["", "The first of them:"] + ["           " + path for path in changed[:TOP]]
     print("\n".join(lines))
 
     if len(argv) == 3:
